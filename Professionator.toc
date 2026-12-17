@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: Professionator
+## Notes: Levels every crafting profession to 150 or 300 the cheapest way: the guide from your skill, one shopping list, bought on the auction house.
+## Version: 0.1
+## SavedVariables: ProfessionatorDB
+
+Data.lua
+Forever.lua
+Vendor.lua
+Send.lua
+Core.lua
+Trainers.lua
+TrainersForever.lua
+RankTrainers.lua
+Planner.lua
+Buy.lua
+Sweep.lua
+Craft.lua
+UI.lua
