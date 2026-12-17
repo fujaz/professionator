@@ -757,7 +757,7 @@ local function placeOf(t)
   if t.map and t[7] then return t.map, t[7], t[8], t[6], false end -- (the data's own map)
   local maps = buildMaps()
   local m = maps and maps[t[6]]
-  if m then return m.mapID, t[7], t[8], t[6], false end
+  if m and t[7] then return m.mapID, t[7], t[8], t[6], false end
 end
 
 local function trainerWorld(t)
@@ -777,6 +777,9 @@ function NS.TrainerMoved() wipe(worldCache) end
 -- that profession who teaches the recipe's tier
 -- trainers by NPC id (TrainersForever.lua) as trainer entries
 local npcLists = {}
+-- trainers inside a dungeon: the data has no map position for them - the dungeon instead
+local IN_DUNGEON = { [11073] = "Uldaman (dungeon, Badlands)", [5784] = "Wailing Caverns (The Barrens)",
+  [255721] = "Dire Maul (Feralas)", [255724] = "Dire Maul (Feralas)" }
 local function npcList(p, ids)
   local key = p .. ":" .. table.concat(ids, ",")
   if npcLists[key] then return npcLists[key] end
@@ -791,7 +794,7 @@ local function npcList(p, ids)
         local info = C_Map.GetMapInfo(n[2]); zone = info and info.name
       end
       list[#list + 1] = { p, 9, (n[3] == "" and "AH" or n[3]), n[1], titles[n[1]] or (NS.ProfName(p) .. " Trainer"),
-        zone or "?", n[4], n[5], map = (n[2] and n[2] > 0) and n[2] or nil }
+        IN_DUNGEON[id] or zone or "?", n[4], n[5], map = (n[2] and n[2] > 0) and n[2] or nil, dungeon = IN_DUNGEON[id] and true }
     end
   end
   npcLists[key] = list
@@ -883,18 +886,22 @@ function NS.NearestTrainer(p, rank, list)
   if not t then return nil end
   local w = trainerWorld(t)
   return { name = t[4], title = t[5], zone = w and w.zone or t[6], x = w and w.mx or t[7], y = w and w.my or t[8],
-    dist = best and bd or nil, mapID = w and w.mapID, exact = w and w.exact }
+    dist = best and bd or nil, mapID = w and w.mapID, exact = w and w.exact, dungeon = t.dungeon }
 end
 
 function NS.TrainerText(tr)
   if not tr then return "" end
+  -- (no position: a trainer inside a dungeon, or one the data has no place for - the zone alone)
+  if not (tr.x and tr.y) then
+    return string.format("%s (%s), %s", tr.name or "?", tr.title or "?", tr.zone or "?")
+  end
   return string.format("%s (%s), %s %d, %d%s%s", tr.name, tr.title, tr.zone, math.floor(tr.x + 0.5), math.floor(tr.y + 0.5),
     tr.dist and string.format(" - %d yd", tr.dist) or " - another continent", "")
 end
 
 -- a map pin on the trainer (the game's own waypoint, shown on the map and the screen)
 function NS.WaypointTo(tr)
-  if not (tr and tr.mapID and C_Map and C_Map.SetUserWaypoint and UiMapPoint) then
+  if not (tr and tr.mapID and tr.x and tr.y and C_Map and C_Map.SetUserWaypoint and UiMapPoint) then
     if tr then NS.msg("Trainer: " .. NS.TrainerText(tr)) end
     return
   end
