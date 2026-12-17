@@ -249,13 +249,27 @@ local function noteGain()
   if d ~= 0 then lastCast = nil end
 end
 
-local lastSig
+local lastSig, lastSkills, lastLevel
 function NS.PollSkills()
   if not db then return end
   NS.ReadSkills()
   noteGain()
   local sig = skillSig() .. "|" .. NS.Level()
-  if sig ~= lastSig then lastSig = sig; NS.Replan() end
+  if sig ~= lastSig then
+    -- one profession's skill moved (a craft): that one is planned again; anything else (a level, a new profession,
+    -- the first look): all
+    local c, only, n = me(), nil, 0
+    if lastSkills and lastLevel == NS.Level() then
+      for p, s in pairs(c.skills) do
+        local o = lastSkills[p]
+        if not o or o[1] ~= s[1] or o[2] ~= s[2] then only, n = p, n + 1 end
+      end
+      for p in pairs(lastSkills) do if not c.skills[p] then n = n + 2 end end
+    else n = 2 end
+    lastSig, lastLevel, lastSkills = sig, NS.Level(), {}
+    for p, s in pairs(c.skills) do lastSkills[p] = { s[1], s[2] } end
+    NS.Replan(n == 1 and only or nil)
+  end
 end
 
 function NS.Skill(p)
@@ -812,15 +826,20 @@ function NS.EnsurePlan()
   if NS.CraftAllRunning and NS.CraftAllRunning() then return end -- (frozen while Craft all runs)
   if NS.planDue and NS.PlanAll then NS.planDue = false; NS.PlanAll() end
 end
-function NS.Replan()
+-- p: only that profession changed (a skill-up) - the others are kept; nil: all of them
+local replanOnly -- (the queued one: a profession, or false for all)
+function NS.Replan(p)
   if not (NS.WindowShown and NS.WindowShown()) and NS.plans then NS.planDue = true; return end
-  if replanQueued then return end
   -- (while Craft all runs, the plan stays as it is: it is planned again when it stops)
   if NS.CraftAllRunning and NS.CraftAllRunning() then NS.replanAfterRun = true; NS.Refresh(); return end
-  replanQueued = true
+  if replanQueued then
+    if replanOnly ~= p then replanOnly = false end
+    return
+  end
+  replanQueued, replanOnly = true, p or false
   C_Timer.After(0.3, function()
     replanQueued = false
-    if NS.PlanAll then NS.PlanAll() end
+    if NS.PlanAll then NS.PlanAll(replanOnly or nil) end
     NS.Refresh()
   end)
 end
@@ -913,11 +932,19 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
   elseif e == "REPLICATE_ITEM_LIST_UPDATE" then
     watchUntil = GetTime() + 30 -- (a batch came: the poll below reads the list once it stops growing)
   elseif e == "BAG_UPDATE_DELAYED" then
-    -- the bags decide the plan too (tools, materials you have count as free): planned again once they settle
-    if bagTimer then bagTimer:Cancel() end
-    bagTimer = C_Timer.NewTimer and C_Timer.NewTimer(1, function() bagTimer = nil; NS.Replan() end)
-    if not bagTimer then NS.Replan() end
-    if NS.UpdateCraftNext and NS.GuideProf then NS.UpdateCraftNext(NS.GuideProf()) end
+    -- (17.12.2026: no planning on a bag change - a potion, loot, every craft froze the game for the plan of every
+    -- profession.) The route stays as recommended anyway; the window's "have" counts are updated once the bags settle,
+    -- and only while it shows. The plan itself follows at the next skill-up, trainer, vendor, mailbox or option.
+    if NS.WindowShown and NS.WindowShown() then
+      if bagTimer then bagTimer:Cancel() end
+      local function update() bagTimer = nil; if NS.RefreshHave then NS.RefreshHave() end; NS.Refresh() end
+      bagTimer = C_Timer.NewTimer and C_Timer.NewTimer(0.5, update)
+      if not bagTimer then update() end
+    end
+    -- the Craft next key: only while a profession window is open (the only time it crafts)
+    if NS.UpdateCraftNext and NS.GuideProf and NS.ProfWindowOpen and NS.ProfWindowOpen(NS.GuideProf()) then
+      NS.UpdateCraftNext(NS.GuideProf())
+    end
     if MerchantFrame and MerchantFrame:IsShown() and NS.OnMerchant then NS.OnMerchant() end
   elseif e == "MAIL_CLOSED" then
     -- the mailbox was open: what was bought is taken or used now - count what the bags and bank really hold

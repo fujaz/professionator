@@ -812,14 +812,16 @@ local function shopping(plans, only)
   return need, crafts
 end
 
-function NS.PlanAll()
+-- only: plan that profession alone and keep the others as they are (a skill-up: the rest did not change)
+function NS.PlanAll(only)
   local db = NS.db
   if not db then return end
   local plans, target = {}, db.target
+  if only and not (NS.plans and NS.plans[only] and NS.plans[only].to == target) then only = nil end
   local function run(hint)
     for _, p in ipairs(NS.PROF_ORDER) do
-      local skill = NS.Skill(p)
-      plans[p] = NS.PlanProf(p, skill, target, hint)
+      if only and p ~= only and NS.plans[p] then plans[p] = NS.plans[p]
+      else plans[p] = NS.PlanProf(p, NS.Skill(p), target, hint) end
     end
   end
   run(nil)
