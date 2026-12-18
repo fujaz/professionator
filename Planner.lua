@@ -21,29 +21,100 @@ local GAP = 1e9      -- a point without any recipe
 local TRIP = 1e7     -- "Avoid trainer trips": what a trainer recipe counts as costing (1000g - more than any saving, less than a gap)
 local MIN_RUN, FOLD_COST = 3, 1.25
 
-local RANKS = { -- the trainer's ranks: max skill, the name, skill needed to learn it, character level
-  { 75, "Journeyman", 50, 10 }, { 150, "Expert", 125, 20 }, { 225, "Artisan", 200, 35 },
-}
-NS.RANKS = RANKS
-local CAPS = { [75] = true, [150] = true, [225] = true }
--- cooking and first aid: Journeyman at level 10, Expert (a book) and Artisan (a quest) at 35
-local RANK_LEVEL_SECONDARY = { [75] = 10, [150] = 35, [225] = 35 }
+-- the ranks, from NS.PROFESSIONS (Professions.lua) ----------------------------------------------------------------------
+function NS.RankOf(p, k) local d = NS.PROFESSIONS[p]; return d and d.ranks[k] end
+-- the rank-ups of a profession, in order: { at = the cap you reach before it, k, name, skill, level, book, quest }
+local stepsCache = {}
+function NS.RankSteps(p)
+  if stepsCache[p] then return stepsCache[p] end
+  local out, d = {}, NS.PROFESSIONS[p]
+  for k = 2, 4 do
+    local rk, prev = d and d.ranks[k], d and d.ranks[k - 1]
+    if rk and prev then
+      out[#out + 1] = { at = prev.cap, k = k, name = rk.name, skill = rk.skill, level = rk.level, book = rk.book, quest = rk.quest }
+    end
+  end
+  stepsCache[p] = out
+  return out
+end
+-- the rank that opens skill past cap (75 -> 2); the rank a recipe learned at a skill belongs to
+function NS.RankForCap(cap)
+  local d = NS.PROFESSIONS[8] -- (the caps are the same for every profession)
+  for k, rk in ipairs(d.ranks) do if cap < rk.cap then return k end end
+  return #d.ranks
+end
+function NS.RankForSkill(p, s)
+  local d = NS.PROFESSIONS[p]
+  if not d then return 1 end
+  for k, rk in ipairs(d.ranks) do if s < rk.cap then return k end end
+  return #d.ranks
+end
+-- the caps where a step ends (a rank to learn there): every rank's cap but the last
+local CAPS = {}
+for k, rk in ipairs(NS.PROFESSIONS[8].ranks) do if k < #NS.PROFESSIONS[8].ranks then CAPS[rk.cap] = true end end
 function NS.RankLevel(p, cap)
-  if p == 1 and cap == 150 then return 1 end -- (the Expert First Aid book needs skill 125, no level)
-  if p == 1 or p == 6 then return RANK_LEVEL_SECONDARY[cap] end
-  for _, rk in ipairs(RANKS) do if rk[1] == cap then return rk[4] end end
+  for _, st in ipairs(NS.RankSteps(p)) do if st.at == cap then return math.max(1, st.level) end end
+  return 1
 end
 -- the highest skill this character's level allows (the ranks it can learn)
 function NS.LevelCap(p)
-  local lvl, cap = NS.Level(), 75
-  for _, rk in ipairs(RANKS) do if lvl >= NS.RankLevel(p, rk[1]) then cap = rk[1] + 75 end end
+  local d, lvl = NS.PROFESSIONS[p], NS.Level()
+  local cap = d and d.ranks[1].cap or 75
+  for _, st in ipairs(NS.RankSteps(p)) do if lvl >= st.level then cap = NS.RankOf(p, st.k).cap end end
   return cap
 end
--- cooking and first aid: Expert from a book, Artisan from a quest
-local RANK_NOTE = {
-  [1] = { [150] = "Expert First Aid book (Expert First Aid - Under Wraps)", [225] = "the Artisan First Aid quest (Triage)" },
-  [6] = { [150] = "the Expert Cookbook", [225] = "the Artisan Cooking quest (Clamlette Surprise, Dirge in Gadgetzan - bring 12 Giant Egg, 10 Zesty Clam Meat, 20 Alterac Swiss: on the Shopping list)" },
-}
+-- how a rank is had when it is not at a trainer: the book, the quest (its items: on the Shopping list)
+local function rankHow(p, st)
+  if st.book then return "the " .. st.book.name .. " book" end
+  if st.quest then
+    local items = {}
+    for _, it in ipairs(st.quest.items or {}) do items[#items + 1] = it[2] .. " " .. (NS.ItemName(it[1]) or ("item " .. it[1])) end
+    return "the " .. st.quest.name .. " quest" .. (#items > 0 and (" - bring " .. table.concat(items, ", ") .. ": on the Shopping list") or "")
+  end
+end
+
+-- the lookups the rest reads, built once from NS.PROFESSIONS: who teaches each rank (NS.RANK_TRAINERS), the rank books
+-- and quests (NS.RANK_BOOKS, NS.RANK_QUESTS: { cap it lifts, ... }), their sellers and givers (NS.RANK_NPCS); and a
+-- trainer recipe is only pointed to trainers who teach its rank or a higher one (the others come off NS.TAUGHT_BY)
+do
+  NS.RANK_TRAINERS, NS.RANK_BOOKS, NS.RANK_QUESTS, NS.RANK_NPCS = {}, {}, {}, {}
+  local top = {}
+  for p, d in pairs(NS.PROFESSIONS) do
+    NS.RANK_TRAINERS[p], top[p] = {}, {}
+    for k, rk in pairs(d.ranks) do
+      local ids = {}
+      for _, id in ipairs(rk.trainers) do
+        local t = d.trainers[id]
+        if t and not t.locked then
+          ids[#ids + 1] = id
+          if (top[p][id] or 0) < k then top[p][id] = k end
+        elseif t then top[p][id] = 0 end
+      end
+      NS.RANK_TRAINERS[p][k] = ids
+      local prev = d.ranks[k - 1]
+      if rk.book and prev then NS.RANK_BOOKS[p] = { item = rk.book.item, cap = prev.cap, name = rk.book.name } end
+      if rk.quest and prev then NS.RANK_QUESTS[p] = { cap = prev.cap, name = rk.quest.name, items = rk.quest.items, teaches = rk.quest.teaches } end
+    end
+    for _, n in ipairs(d.npcs or {}) do
+      local prev = d.ranks[n.rank - 1]
+      NS.RANK_NPCS[#NS.RANK_NPCS + 1] = { p, prev and prev.cap or 0, n.faction, n.name, n.what, n.zone, n.x, n.y }
+    end
+  end
+  if NS.TAUGHT_BY and NS.RECIPES then
+    for sid, ids in pairs(NS.TAUGHT_BY) do
+      local rec = NS.RECIPES[sid]
+      local t = rec and top[rec[1]]
+      if t then
+        local tier = NS.RankForSkill(rec[1], rec[3] or 0)
+        local keep = {}
+        for _, id in ipairs(ids) do
+          if (t[id] or 4) >= tier then keep[#keep + 1] = id end -- (one not in the profession's list: kept)
+        end
+        if #keep > 0 and #keep < #ids then NS.TAUGHT_BY[sid] = keep end
+      end
+    end
+  end
+end
 
 -- a recipe as the plan sees it: { profession, item, learn, yellow, grey, reagents, made, recipe item, k = skill points a
 -- craft gives } - yellow and grey as the profession window showed them (db.fix), k as it said or a craft showed (db.gain)
@@ -409,13 +480,63 @@ local function fold(picks, cands, from, to, ctxLock)
   end
 end
 
+-- the planner's version: a route made by an older planner (other rules, other costs) is not kept - planned again
+NS.PLAN_V = 2
+
+-- what you bought from the Shopping list, and for which step: db.bought[sid] = { p, to, recipe = true (its recipe),
+-- items = { [id] = n } }. Each purchase goes to the steps on the list that use the item, the earliest first. The plan
+-- keeps a later step whose purchases you still hold - what you bought for it is what it crafts.
+function NS.NoteBought(id, q)
+  local db = NS.db
+  if not (db and id and q and q > 0) then return end
+  local e
+  for _, lst in ipairs({ NS.shop, NS.shopBy and NS.GuideProf and NS.shopBy[NS.GuideProf()] }) do
+    for _, x in ipairs(lst and lst.list or {}) do if x.id == id then e = x end end
+    if e then break end
+  end
+  if not e then return end
+  db.bought = db.bought or {}
+  local function rec(sid, p, to)
+    local b = db.bought[sid]
+    if not b then b = { p = p, to = to, items = {} }; db.bought[sid] = b end
+    if to and (not b.to or to > b.to) then b.to = to end
+    return b
+  end
+  if e.recipe then
+    local r = NS.RECIPES[e.recipe]
+    rec(e.recipe, r and r[1], nil).recipe = true
+    return
+  end
+  local uses = {}
+  for _, u in ipairs(e.uses or {}) do if u.sid and not u.tool then uses[#uses + 1] = u end end
+  table.sort(uses, function(a, b) return (a.from or 0) < (b.from or 0) end)
+  local left = q
+  for _, u in ipairs(uses) do
+    if left <= 0 then break end
+    local take = math.min(left, math.ceil(u.n or left))
+    local b = rec(u.sid, u.p, u.stepTo or u.to)
+    b.items[id] = (b.items[id] or 0) + take
+    left = left - take
+  end
+end
+-- a step's purchases still held: its recipe bought (known or in your bags), or materials bought for it in your bags
+local function boughtFor(sid, from)
+  local b = NS.db.bought and NS.db.bought[sid]
+  if not b then return false end
+  if b.to and b.to <= from then NS.db.bought[sid] = nil; return false end -- (a step you are past)
+  local r = NS.RECIPES[sid]
+  if b.recipe and (NS.Knows(sid) or (r and r[8] > 0 and NS.Have(r[8]) > 0)) then return true end
+  for id, n in pairs(b.items or {}) do if n > 0 and NS.Have(id) > 0 then return true end end
+  return false
+end
+
 function NS.PlanProf(p, from, to, hint)
   local ctx = { hint = hint or {}, unit = {}, cost = {}, p = p, to = to }
   -- what was already recommended stays (17.12.2026, the owner: "it shouldn't change what it already recommended"):
   -- the last route - this session's, or the one saved with the character (a /reload) - for the same target and options.
   --  * the step at your skill: locked (its recipe only, while orange or yellow) - not only the route's first step: at
   --    150 the first had ended, and a pattern from the mail took over the step you had bought for
-  --  * a later step whose materials are in your bags: locked too - what you bought for it is what it crafts
+  --  * a later step you bought for from the Shopping list (NS.NoteBought) and still hold it: locked too
   --  * the rest: kept unless another recipe is clearly better (STICKY)
   local trips = NS.db.noTrips and true or false
   local old = NS.plans and NS.plans[p]
@@ -423,27 +544,21 @@ function NS.PlanProf(p, from, to, hint)
     local me = NS.Me and NS.Me()
     old = me and me.route and me.route[p]
   end
-  if old and (old.to ~= to or (old.trips or false) ~= trips or not old.segs) then old = nil end
+  if old and (old.to ~= to or (old.trips or false) ~= trips or old.v ~= NS.PLAN_V or not old.segs) then old = nil end
   if old then
     ctx.prevPicks, ctx.locks = {}, {}
     for _, seg in ipairs(old.segs) do
       for s = seg.from, seg.to - 1 do ctx.prevPicks[s] = seg.sid end
       if seg.to > from then
-        local lock = from >= seg.from
-        if not lock then
-          local reg, n = NS.Reagents(seg.sid), nil
-          for i = 1, #(reg or {}), 2 do
-            local k = math.floor(NS.Have(reg[i]) / math.max(1, reg[i + 1]))
-            if not n or k < n then n = k end
-          end
-          lock = n and n >= 1
-        end
+        -- (a later step: what you bought for it from the Shopping list and still hold - not just materials in the bags:
+        -- shared ones, Bolts of Runecloth for three recipes, do not say which step they were for)
+        local lock = from >= seg.from or boughtFor(seg.sid, from)
         if lock then ctx.locks[#ctx.locks + 1] = { sid = seg.sid, from = math.max(from, seg.from), to = seg.to } end
       end
     end
   end
   from = math.max(1, from)
-  local plan = { p = p, from = from, to = to, trips = trips, segs = {}, gaps = {}, buyRecipe = {}, cost = 0, crafts = 0, ctx = ctx }
+  local plan = { p = p, from = from, to = to, trips = trips, v = NS.PLAN_V, segs = {}, gaps = {}, buyRecipe = {}, cost = 0, crafts = 0, ctx = ctx }
   if from >= to then return plan end
   local base, extra = {}, {}
   for _, sid in ipairs(NS.byProf[p] or {}) do
@@ -590,13 +705,14 @@ function NS.GuideRows(plan)
   local _, maxRank, learned = NS.Skill(p)
   if not learned then
     local tr = NS.NearestTrainer and NS.NearestTrainer(p, 1)
-    rows[#rows + 1] = { kind = "note", at = 0, trainer = tr, text = "Learn " .. NS.ProfName(p) .. " (Apprentice, skill 1-75)"
+    rows[#rows + 1] = { kind = "note", at = 0, trainer = tr, text = "Learn " .. NS.ProfName(p) .. " (" .. NS.RankOf(p, 1).name .. ", skill 1-" .. NS.RankOf(p, 1).cap .. ")"
       .. (tr and (" - " .. NS.TrainerText(tr)) or " at a trainer") }
   end
   local marks = {}
-  for _, rk in ipairs(RANKS) do
+  for _, st in ipairs(NS.RankSteps(p)) do
+    local rk = { st.at, st.name, st.skill }
     if plan.to > rk[1] and plan.from <= rk[1] and (maxRank or 0) <= rk[1] then
-      local how = RANK_NOTE[p] and RANK_NOTE[p][rk[1]] or nil
+      local how = rankHow(p, st)
       local need = NS.RankLevel(p, rk[1])
       local lvl = NS.Level()
       -- the nearest trainer who teaches that rank (cooking / first aid past 150: a book or a quest, no trainer)
@@ -659,7 +775,7 @@ local function addNeed(need, id, n, p, ctx, crafts, depth, use, via)
   if not e then e = { id = id, need = 0, profs = {}, uses = {} }; need[id] = e end
   e.need = e.need + n
   e.profs[p] = true
-  if use then e.uses[#e.uses + 1] = { p = use.p, sid = use.sid, from = use.from, to = use.to, n = n, via = via, tool = use.tool } end
+  if use then e.uses[#e.uses + 1] = { p = use.p, sid = use.sid, from = use.from, to = use.to, stepTo = use.stepTo, n = n, via = via, tool = use.tool } end
 end
 
 -- the tools a plan needs: { id, from (the first step needing it), sid (that step's recipe) }
@@ -745,7 +861,8 @@ function NS.SafeCrafts(seg)
 end
 
 -- only: one profession (ticked or not); nil: every ticked profession
-local function shopping(plans, only)
+-- full: everything the plans need, whatever the Shopping page's span (the planner's own count of what you own)
+local function shopping(plans, only, full)
   local need, crafts = {}, {}
 
   for _, p in ipairs(NS.PROF_ORDER) do
@@ -753,7 +870,7 @@ local function shopping(plans, only)
     if plan and (only == p or (not only and NS.db.include[p])) then
       -- "the next N levels" (db.shopSpan): only what takes you from your skill now to skill + N
       -- ("step": to the end of the step you are on)
-      local span = NS.db.shopSpan
+      local span = not full and NS.db.shopSpan or nil
       local here = math.max(plan.from, NS.Skill(p) or plan.from)
       local H = math.huge
       if span == "step" then
@@ -768,7 +885,7 @@ local function shopping(plans, only)
           local to = math.min(seg.to, H)
           if to < seg.to then n = NS.SubSeg(seg, seg.from, to).n end
           local reg = NS.Reagents(seg.sid)
-          local use = { p = p, sid = seg.sid, from = seg.from, to = to }
+          local use = { p = p, sid = seg.sid, from = seg.from, to = to, stepTo = seg.to }
           for i = 1, #reg, 2 do addNeed(need, reg[i], reg[i + 1] * n, p, plan.ctx, crafts, 0, use) end
         end
       end
@@ -826,7 +943,9 @@ function NS.PlanAll(only)
   end
   run(nil)
   -- again with the quantities the whole list needs (one Linen Cloth for first aid and tailoring alike)
-  local need = shopping(plans)
+  -- (17.12.2026: with the whole route's needs, not the Shopping page's span - with "Step" the materials in the bags
+  -- looked enough for every later step: all of them free, 0c a craft, and the route chosen as if nothing cost a thing)
+  local need = shopping(plans, nil, true)
   local hint = {}
   for id, e in pairs(need) do hint[id] = e.need end
   run(hint)
@@ -898,7 +1017,7 @@ function NS.PlanAll(only)
     for p, pl in pairs(plans) do
       local segs = {}
       for _, s in ipairs(pl.segs or {}) do segs[#segs + 1] = { sid = s.sid, from = s.from, to = s.to } end
-      me.route[p] = { to = pl.to, trips = pl.trips, segs = segs }
+      me.route[p] = { to = pl.to, trips = pl.trips, v = pl.v, segs = segs }
     end
   end
   NS.shop = makeList(nil)

@@ -147,7 +147,7 @@ for sid, r in pairs(NS.RECIPES) do
   if r[8] ~= 0 then NS.wanted[r[8]] = true end
 end
 for id in pairs(NS.TOOLS or {}) do NS.wanted[id] = true end
-for _, b in pairs(NS.RANK_BOOKS or {}) do NS.wanted[b.item] = true end
+for _, pd in pairs(NS.PROFESSIONS or {}) do for _, rk in pairs(pd.ranks) do if rk.book then NS.wanted[rk.book.item] = true end end end
 -- a recipe's materials { item, count, ... } and units made: as this client's profession window showed them (db.reagents,
 -- db.made), else Forever's data (Data.lua, from the Forever client)
 function NS.Reagents(sid)
@@ -482,37 +482,6 @@ local function readCrafts() -- enchanting has the craft window in classic
   end
 end
 
--- the ranks a trainer teaches (17.12.2026: the data lists some trainers for ranks they do not teach - Lawrence Schneider
--- for Journeyman Tailoring): db.trainerRanks[name][rank] = true (listed) / false (not listed though you could learn it now)
-local RANK_WORD = { Apprentice = 1, Journeyman = 2, Expert = 3, Artisan = 4 }
-local RANK_NEED = { 0, 50, 125, 200 } -- the skill a rank asks for
-local function readTrainerRanks(seen)
-  local who = UnitName and UnitName("npc")
-  local best, bn = nil, 0
-  for p, n in pairs(seen) do if n > bn then best, bn = p, n end end
-  if not (who and best) then return end
-  local listed = {}
-  for i = 1, GetNumTrainerServices() do
-    local name, sub, kind = GetTrainerServiceInfo(i)
-    if name and kind ~= "header" then
-      for word, k in pairs(RANK_WORD) do
-        if name:find(word, 1, true) or (type(sub) == "string" and sub:find(word, 1, true)) then listed[k] = true end
-      end
-    end
-  end
-  db.trainerRanks = db.trainerRanks or {}
-  local t = db.trainerRanks[who] or {}
-  db.trainerRanks[who] = t
-  local skill, maxRank, learned = NS.Skill(best)
-  for k = 1, 4 do
-    if listed[k] then t[k] = true
-    elseif learned and skill and maxRank and k > 1 and maxRank < k * 75 and maxRank >= (k - 1) * 75 and skill >= RANK_NEED[k] then
-      -- the next rank, and you meet its skill: the trainer would list it (as one to learn) if they taught it
-      t[k] = false
-    end
-  end
-end
-
 -- trainers: the recipes they teach. Once a profession's trainer was seen, a trainer recipe it did not list (a
 -- specialization's, a quest's) is no longer planned.
 local function readTrainer()
@@ -536,7 +505,6 @@ local function readTrainer()
   for p, n in pairs(seen) do
     if n >= 3 then db.trainerSeen[p] = true end
   end
-  readTrainerRanks(seen)
   -- where this trainer stands, on this client's own map (you stand next to them): it replaces the list's position
   local who = UnitName and UnitName("npc")
   local best, bn = nil, 0
@@ -773,6 +741,7 @@ function NS.AddInMail(id, q, want)
   db.inMail = db.inMail or {}
   local m = db.inMail[id]
   if m then m.n = m.n + q else db.inMail[id] = { base = NS.ItemCount(id, true) or 0, n = q, t = time() } end
+  if NS.NoteBought then NS.NoteBought(id, q) end
   return q
 end
 
@@ -859,10 +828,11 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
     ProfessionatorDB = type(ProfessionatorDB) == "table" and ProfessionatorDB or {}
     db = ProfessionatorDB
     NS.db = db
-    for _, k in ipairs({ "chars", "prices", "vendor", "vendorLimited", "trainer", "trainerSeen", "skip", "include", "gain", "fix", "obs", "tools", "trainerCost", "toolMet", "reagents", "made", "trainerPos", "trainerRanks" }) do
+    for _, k in ipairs({ "chars", "prices", "vendor", "vendorLimited", "trainer", "trainerSeen", "skip", "include", "gain", "fix", "obs", "tools", "trainerCost", "toolMet", "reagents", "made", "trainerPos", "bought" }) do
       if type(db[k]) ~= "table" then db[k] = {} end
     end
     db.skip = {} -- (recipes left out by right-click: gone - the plan is only what the character's skills call for)
+    db.trainerRanks = nil -- (a guess from the trainer window's names - the ranks come from Professions.lua)
     if (db.v or 0) < 2 then db.fix = {}; db.v = 2 end -- (v1 moved yellow/grey too far on one color: refit from db.obs)
     if db.target ~= 150 and db.target ~= 300 then db.target = 300 end
     -- fixed (no settings in the window): a craft's time is worth 1g - speed over gold: recipes that stay orange (one

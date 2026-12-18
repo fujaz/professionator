@@ -167,15 +167,3 @@ NS.TRAINERS = {
   { 3, 2, "A", "Randal Worth", "Journeyman Leatherworker", "Stormwind City", 72.14, 62.85 },
   { 3, 1, "H", "Hahrana Ironhide", "Master Leatherworker", "Feralas", 74.36, 43.12 },
 }
-
--- Cooking and First Aid past 150 / 225: not a trainer - a book from a vendor, a quest. The people to see (positions
--- from the same Forever NPC database): { profession, the rank (skill cap) it opens, faction, name, what, zone, x, y }
-NS.RANK_NPCS = {
-  { 1, 150, "A", "Deneb Walker", "sells the Expert book and the Heavy Silk / Mageweave Bandage manuals", "Arathi Highlands", 26.97, 58.83 },
-  { 1, 150, "H", "Balai Lok'Wein", "sells the Expert book and the Heavy Silk / Mageweave Bandage manuals", "Dustwallow Marsh", 36.49, 30.36 },
-  { 1, 225, "A", "Doctor Gustaf VanHowzen", "the Triage quest; teaches Heavy Mageweave, Runecloth, Heavy Runecloth Bandage", "Dustwallow Marsh", 67.76, 48.97 },
-  { 1, 225, "H", "Doctor Gregory Victor", "the Triage quest; teaches Heavy Mageweave, Runecloth, Heavy Runecloth Bandage", "Arathi Highlands", 73.41, 36.89 },
-  { 6, 150, "A", "Shandrina", "sells the Expert Cookbook", "Ashenvale", 49.48, 67.09 },
-  { 6, 150, "H", "Wulan", "sells the Expert Cookbook", "Desolace", 26.17, 69.65 },
-  { 6, 225, "AH", "Dirge Quikcleave", "the Clamlette Surprise quest", "Tanaris", 52.63, 28.11 },
-}

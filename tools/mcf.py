@@ -165,11 +165,7 @@ w("NS.TAUGHT_BY = {")
 for sid in sorted(taught):
     if sid in recipes: w("  [%d] = {%s}," % (sid, ",".join(map(str, taught[sid]))))
 w("}")
-w("-- [profession] = { [rank 1-4] = { npc, ... } }: who teaches each rank (none: a book or a quest)")
-w("NS.RANK_TRAINERS = {")
-for p in sorted(ranks):
-    w("  [%d] = {%s}," % (p, ",".join("[%d]={%s}" % (r, ",".join(map(str, ids))) for r, ids in sorted(ranks[p].items()))))
-w("}")
+# (who teaches each rank: Professions.lua, from tools/professions.py)
 open(os.path.join(out, "TrainersForever.lua"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 print("build", build, "recipes", len(recipes), "sources", len(srcs), "items", len(items), "npcs", len(npcs),

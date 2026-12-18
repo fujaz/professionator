@@ -7,11 +7,11 @@
 Data.lua
 Forever.lua
 Vendor.lua
+Professions.lua
 Send.lua
 Core.lua
 Trainers.lua
 TrainersForever.lua
-RankTrainers.lua
 Planner.lua
 Buy.lua
 Sweep.lua

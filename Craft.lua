@@ -777,32 +777,31 @@ function NS.TrainerMoved() wipe(worldCache) end
 -- that profession who teaches the recipe's tier
 -- trainers by NPC id (TrainersForever.lua) as trainer entries
 local npcLists = {}
--- trainers inside a dungeon: the data has no map position for them - the dungeon instead
-local IN_DUNGEON = { [11073] = "Uldaman (dungeon, Badlands)", [5784] = "Wailing Caverns (The Barrens)",
-  [255721] = "Dire Maul (Feralas)", [255724] = "Dire Maul (Feralas)" }
 local function npcList(p, ids)
   local key = p .. ":" .. table.concat(ids, ",")
   if npcLists[key] then return npcLists[key] end
-  local titles = {}
-  for _, t in ipairs(NS.TRAINERS or {}) do titles[t[4]] = t[5] end
+  local d = NS.PROFESSIONS[p]
   local list = {}
   for _, id in ipairs(ids) do
-    local n = NS.TRAINER_NPC and NS.TRAINER_NPC[id]
-    if n then
+    -- the profession's own entry (Professions.lua: title, position, place, dungeon, locked), else the NPC list's
+    local t, n = d and d.trainers[id], NS.TRAINER_NPC and NS.TRAINER_NPC[id]
+    if t and not t.locked then
+      local zone = t.zone
+      if not zone and t.map and C_Map and C_Map.GetMapInfo then local info = C_Map.GetMapInfo(t.map); zone = info and info.name end
+      list[#list + 1] = { p, 9, t.faction, t.name, t.title, t.place or zone or "?", t.x, t.y, map = t.map, dungeon = t.dungeon }
+    elseif n and not t then
       local zone
-      if n[2] and n[2] > 0 and C_Map and C_Map.GetMapInfo then
-        local info = C_Map.GetMapInfo(n[2]); zone = info and info.name
-      end
-      list[#list + 1] = { p, 9, (n[3] == "" and "AH" or n[3]), n[1], titles[n[1]] or (NS.ProfName(p) .. " Trainer"),
-        IN_DUNGEON[id] or zone or "?", n[4], n[5], map = (n[2] and n[2] > 0) and n[2] or nil, dungeon = IN_DUNGEON[id] and true }
+      if n[2] and n[2] > 0 and C_Map and C_Map.GetMapInfo then local info = C_Map.GetMapInfo(n[2]); zone = info and info.name end
+      list[#list + 1] = { p, 9, (n[3] == "" and "AH" or n[3]), n[1], NS.ProfName(p) .. " Trainer", zone or "?", n[4], n[5],
+        map = (n[2] and n[2] > 0) and n[2] or nil }
     end
   end
   npcLists[key] = list
   return list
 end
 
--- who teaches a recipe: the trainers the data names for it; else (First Aid's artisan bandages) the
--- Triage doctors; else the nearest trainer of that profession who teaches the recipe's tier
+-- who teaches a recipe: the trainers the data names for it; else, for a rank had by a quest whose givers teach its
+-- recipes, those givers; else the nearest trainer of that profession who teaches the recipe's rank
 function NS.RecipeTrainer(sid)
   local r = NS.RECIPES[sid]
   local ids = NS.TAUGHT_BY and NS.TAUGHT_BY[sid]
@@ -810,7 +809,11 @@ function NS.RecipeTrainer(sid)
     local t = NS.NearestTrainer(r[1], 0, npcList(r[1], ids))
     if t then return t end
   end
-  if r[1] == 1 and r[3] >= 240 then return NS.NearestRankNPC(1, 225) end
+  -- no trainer named for it: a rank learned by a quest whose givers teach that rank's recipes (First Aid's Triage
+  -- doctors), else the nearest trainer of the recipe's rank
+  local k = NS.RankForSkill(r[1], r[3])
+  local rk, prev = NS.RankOf(r[1], k), NS.RankOf(r[1], k - 1)
+  if rk and rk.quest and rk.quest.teaches and prev then return NS.NearestRankNPC(r[1], prev.cap) end
   return NS.NearestTrainer(r[1], NS.RankForRecipe(sid))
 end
 
@@ -822,41 +825,22 @@ function NS.NearestRankNPC(p, cap)
   return NS.NearestTrainer(p, 0, list)
 end
 
--- the rank a trainer must teach: for a skill cap (75 -> 2 ...) or a recipe learned at a skill
-function NS.RankForCap(cap) return cap >= 225 and 4 or cap >= 150 and 3 or cap >= 75 and 2 or 1 end
+-- the rank whose trainers teach a recipe: the recipe's own rank, or the highest one below it that has trainers (a rank
+-- learned from a book or a quest has none: Cooking and First Aid recipes past 150 are taught by their ordinary trainers)
 function NS.RankForRecipe(sid)
-  -- (cooking and first aid: every trainer teaches all their trainer recipes - the ranks come from a book and a quest)
-  if NS.RECIPES[sid][1] == 1 or NS.RECIPES[sid][1] == 6 then return 1 end
-  local lo = NS.RECIPES[sid][3]
-  return lo >= 225 and 4 or lo >= 150 and 3 or lo >= 75 and 2 or 1
+  local p = NS.RECIPES[sid][1]
+  local k = NS.RankForSkill(p, NS.RECIPES[sid][3])
+  while k > 1 and not (NS.RANK_TRAINERS[p] and NS.RANK_TRAINERS[p][k] and #NS.RANK_TRAINERS[p][k] > 0) do k = k - 1 end
+  return k
 end
 
--- trainers the rank lists name but who do not teach that rank: seen at their window (db.trainerRanks), or known
--- (Journeyman Tailoring is Sellandus's in Stormwind, not Lawrence Schneider's or Georgio Bolero's). Known ones who do (KNOWN_RANK, or seen) are picked before the unconfirmed.
-local NOT_RANK = { ["Lawrence Schneider"] = { [8] = { [2] = true } }, ["Georgio Bolero"] = { [8] = { [2] = true } } }
-local KNOWN_RANK = { ["Sellandus"] = { [8] = { [2] = true } } }
-local function rankSeen(name, rank)
-  local seen = NS.db and NS.db.trainerRanks and NS.db.trainerRanks[name]
-  if seen then return seen[rank] end
-end
-function NS.NotRankTrainer(name, p, rank)
-  local s = rankSeen(name, rank)
-  if s ~= nil then return s == false end
-  return NOT_RANK[name] and NOT_RANK[name][p] and NOT_RANK[name][p][rank] or false
-end
-function NS.SureRankTrainer(name, p, rank)
-  local s = rankSeen(name, rank)
-  if s ~= nil then return s end
-  return KNOWN_RANK[name] and KNOWN_RANK[name][p] and KNOWN_RANK[name][p][rank] or false
-end
 
 -- the nearest trainer: { name, title, zone, x, y, dist (yards; nil: another continent), mapID }
 function NS.NearestTrainer(p, rank, list)
   -- a rank: the trainers the data names for it
-  local wantRank
   if not list and rank and rank > 0 then
     local ids = NS.RANK_TRAINERS and NS.RANK_TRAINERS[p] and NS.RANK_TRAINERS[p][rank]
-    if ids and #ids > 0 then list, wantRank, rank = npcList(p, ids), rank, 0 end
+    if ids and #ids > 0 then list, rank = npcList(p, ids), 0 end
   end
   list = list or NS.TRAINERS
   if not list then return nil end
@@ -868,15 +852,13 @@ function NS.NearestTrainer(p, rank, list)
     local pos = here and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(here, "player")
     if pos then pc, px, py = worldPos(here, pos.x, pos.y) end
   end
-  local best, bd, other, sure
+  local best, bd, other
   for _, t in ipairs(list) do
-    if t[1] == p and t[2] >= rank and (not f or t[3]:find(f, 1, true)) and not (wantRank and NS.NotRankTrainer(t[4], p, wantRank)) then
+    if t[1] == p and t[2] >= rank and (not f or t[3]:find(f, 1, true)) then
       local w = trainerWorld(t)
-      -- on this continent: a trainer known to teach the rank before one the data only names
-      local s = wantRank and NS.SureRankTrainer(t[4], p, wantRank) or false
       if w and pc and w.cont == pc then
         local d = math.sqrt((w.x - px) ^ 2 + (w.y - py) ^ 2)
-        if not bd or (s and not sure) or (s == sure and d < bd) then best, bd, sure = t, d, s end
+        if not bd or d < bd then best, bd = t, d end
       elseif not other then
         other = t
       end

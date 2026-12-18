@@ -21,17 +21,4 @@ NS.TOOLS = {
   [10498] = { prof = 9, spell = 12590, name = "Gyromatic Micro-Adjustor" },
 }
 
--- The books that open Expert (150-225) in First Aid and Cooking - items: on the auction house or from their vendor
--- (NS.RANK_NPCS in Trainers.lua). { item, the skill cap it lifts }
--- rank quests that take items (Artisan Cooking: Clamlette Surprise, Dirge Quikcleave in Gadgetzan - Forever's counts
--- as the quest window shows them). First Aid's Artisan quest (Triage) takes no items; the other professions learn
--- Artisan at a trainer.
-NS.RANK_QUESTS = {
-  [6] = { cap = 225, name = "Clamlette Surprise", items = { { 12207, 12 }, { 7974, 10 }, { 8932, 20 } } },
-}
 NS.VENDOR[8932] = NS.VENDOR[8932] or 800 -- Alterac Swiss: 40s for 5 at innkeepers / cheese vendors
-
-NS.RANK_BOOKS = {
-  [1] = { item = 16084, cap = 150, name = "Expert First Aid - Under Wraps" },
-  [6] = { item = 16072, cap = 150, name = "Expert Cookbook" },
-}
